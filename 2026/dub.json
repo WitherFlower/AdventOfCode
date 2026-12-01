@@ -1,0 +1,18 @@
+{
+	"authors": [
+		"WitherFlower"
+	],
+	"copyright": "Copyright © 2026, WitherFlower",
+	"dependencies": {
+		"numem": "~>1.6.10"
+	},
+	"description": "A minimal D application.",
+	"name": "aoc2026",
+    "sourceFiles": ["source/c/arena.o"],
+    "preGenerateCommands": ["cd source/c && make"],
+    "buildTypes": {
+        "test": {
+            "buildOptions": ["unittests", "debugInfo"]
+        }
+    }
+}
