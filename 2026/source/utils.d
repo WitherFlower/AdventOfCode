@@ -5,6 +5,10 @@ import core.stdc.stdio;
 import numem;
 import numem.heap;
 
+
+version (Malloc_Arena) {
+} else {
+
 extern (C) @nogc {
     size_t getPageSize();
     void* reserveMemory(size_t sizeToReserve);
@@ -12,7 +16,104 @@ extern (C) @nogc {
     bool commitMemory(void* commitStartAddress, size_t sizeToCommit);
 }
 
-enum FOUR_GIGABYTES = 4 * (1LU << 30);
+}
+enum SIXTY_FOUR_K   = 64 * (1LU << 10);
+enum FOUR_GIGABYTES =  4 * (1LU << 30);
+
+version (Malloc_Arena) {
+
+struct MemoryArenaPage {
+    @nogc:
+
+    void[] memory;
+    size_t usedSize;
+
+    size_t availableSize() => this.memory.length - this.usedSize;
+}
+
+struct ArenaAllocator {
+    @nogc:
+
+    import core.stdc.stdlib;
+
+    Array!MemoryArenaPage pages;
+
+    MemoryArenaPage* pageWithBiggestAvailableChunk() {
+        MemoryArenaPage* resultPage = null;
+        size_t resultSize = 0;
+        foreach(ref page; pages.asSlice) {
+            size_t chunkSize = page.memory.length - page.usedSize;
+            if (chunkSize > resultSize) {
+                resultSize = chunkSize;
+                resultPage = &page;
+            }
+        }
+        return resultPage;
+    }
+
+    size_t totalAllocatedSize() {
+        size_t result = 0;
+        foreach(page; this.pages.asSlice) {
+            result += page.memory.length;
+        }
+        return result;
+    }
+
+    void destroy() {
+        foreach(page; this.pages.asSlice) {
+            free(page.memory.ptr);
+        }
+    }
+
+    void* alloc(size_t bytes) {
+        size_t alignedAllocSize = (bytes / 8 + (bytes % 8 ? 1 : 0)) * 8; // Fuck it we ball
+        // If it's already a multiple of 8 we don't have to round up
+
+        MemoryArenaPage* page = this.pageWithBiggestAvailableChunk();
+
+        if (page.availableSize < alignedAllocSize) {
+            size_t sizeToMalloc = max(64 * alignedAllocSize, this.totalAllocatedSize);
+            void* newMemory = malloc(sizeToMalloc);
+            this.pages.append(MemoryArenaPage(
+                memory: newMemory[0 .. sizeToMalloc],
+                usedSize: alignedAllocSize,
+            ));
+            return newMemory;
+        }
+
+        page.usedSize += alignedAllocSize;
+        return cast(void*)(cast(size_t)page.memory.ptr + page.usedSize - alignedAllocSize);
+    }
+
+    void reset() {} // Grand Respect
+
+    /+
+
+    // This could be useful if we have an arena containing one kind of objects and we wanna reserve
+    // space for a certain amount of those objects up-front
+
+    // Not used for now
+
+    size_t reservedSize() {
+        size_t result = 0;
+        foreach(page; pages) {
+            result += page.memory.length;
+        }
+    }
+
+    void reserve(size_t sizeToReserve = SIXTY_FOUR_K) {
+        if (this.reservedSize >= sizeToReserve) return;
+        size_t sizeToMalloc = sizeToReserve - this.reservedSize;
+        this.pages.append(MemoryArenaPage(
+            memory: malloc(sizeToMalloc)[0 .. sizeToMalloc],
+            usedSize: 0,
+        ));
+    }
+
+    +/
+}
+
+} else {
 
 struct ArenaAllocator {
     @nogc:
@@ -65,6 +166,59 @@ struct ArenaAllocator {
     }
 }
 
+}
+
+version (Malloc_Arena) {
+
+// TODO:
+struct Array(T) {
+    import core.stdc.stdlib;
+
+    T* items;
+
+    private size_t _count;
+    size_t count() => _count;
+    size_t count(size_t newCount) {
+        assert(newCount <= count, "Cannot set an array to more elements than it has\n");
+        this._count = newCount;
+        return _count;
+    }
+
+    size_t capacity;
+
+    void append(T t) {
+        if (items == null) {
+            items = cast(T*)malloc(64 * T.sizeof);
+            capacity = 64;
+            _count = 1;
+            *items = t;
+            return;
+        }
+        if (count >= capacity) {
+            items = cast(T*)realloc(items, 2 * T.sizeof * capacity);
+            capacity *= 2;
+        }
+        items[count] = t;
+        _count++;
+    }
+
+    this(T[] elems...) {
+        foreach (elem; elems) append(elem);
+    }
+
+    T[] asSlice() {
+        return items[0 .. count];
+    }
+
+    void destroy() {
+        free(items);
+        _count = 0;
+        capacity = 0;
+    }
+}
+
+} else {
+
 struct Array(T) {
     ArenaAllocator arena;
     private size_t _count;
@@ -94,61 +248,107 @@ struct Array(T) {
          return cast(T[])(cast(T*)arena.baseAddress)[0 .. _count];
     }
 
-    size_t indexOf(scope bool delegate(T) @nogc predicate) {
-        foreach(i, elem; this.asSlice()) {
-            if (predicate(elem)) return i;
-        }
-        return -1;
-    }
-
-    void sort(bool function(T, T) @nogc comparator) {
-        if (this.count <= 1) return;
-
-        size_t partition(size_t lo, size_t hi) {
-            T pivot = this.asSlice[hi];
-            size_t i = lo;
-
-            foreach (j; lo .. hi) {
-                if (comparator(this.asSlice[j], pivot)) {
-
-                    T tmp = this.asSlice[i];
-                    this.asSlice[i] = this.asSlice[j];
-                    this.asSlice[j] = tmp;
-
-                    i++;
-                }
-            }
-
-            T tmp = this.asSlice[i];
-            this.asSlice[i] = this.asSlice[hi];
-            this.asSlice[hi] = tmp;
-
-            return i;
-        }
-
-        void qsort(size_t lo, size_t hi) {
-            if (lo >= hi) return;
-            size_t p = partition(lo, hi);
-            qsort(lo, p - 1);
-            qsort(p + 1, hi);
-        }
-
-        qsort(0, this.count - 1);
-    }
-
     void destroy() {
         count = 0;
         arena.destroy();
     }
 }
 
+}
+
+auto range(T)(Array!T array) @nogc {
+    struct Range {
+
+    private:
+        Array!T array;
+        long index;
+        long backIndex;
+
+    public:
+        bool empty() => index > backIndex;
+
+        ref T front() {
+            assert(index <= backIndex && index < length);
+            return array.asSlice[index];
+        }
+
+        void popFront() { index++; }
+
+        Range save() => this;
+
+        ref T back() {
+            assert(index <= backIndex && backIndex > 0);
+            return array.asSlice[backIndex];
+        }
+
+        void popBack() { backIndex--; }
+
+        ref T opIndex(size_t i) {
+            assert(index + i <= backIndex);
+            return array.asSlice[index + i];
+        }
+
+        size_t length() => array.count;
+
+        this(Array!T array) {
+            this.array = array;
+            this.index = 0;
+            this.backIndex = array.count - 1;
+        }
+    }
+
+    return Range(array);
+}
+
+void swap(R)(ref R range, long i, long j) {
+    auto tmp = range[i];
+    range[i] = range[j];
+    range[j] = tmp;
+}
+
+long indexOf(R, F)(R range, scope F predicate) {
+    long i;
+    foreach (elem; range) {
+        if (predicate(elem)) return i;
+        i++;
+    }
+    return -1;
+}
+
+void sort(R, F)(R range, F comparator) {
+    if (range.length <= 1) return;
+
+    long partition(long lo, long hi) {
+        auto pivot = range[hi];
+        long i = lo;
+
+        foreach (j; lo .. hi) {
+            if (comparator(range[j], pivot)) {
+                range.swap(i, j);
+                i++;
+            }
+        }
+        range.swap(i, hi);
+        return i;
+    }
+
+    void qsort(long lo, long hi) {
+        if (lo >= hi) return;
+        long p = partition(lo, hi);
+        qsort(lo, p - 1);
+        qsort(p + 1, hi);
+    }
+
+    qsort(0, range.length - 1);
+}
+
 class ArenaHeap : NuHeap {
     @nogc:
 
     ArenaAllocator arena;
-    this(size_t sizeToReserve = FOUR_GIGABYTES) {
-        arena.reserve(sizeToReserve);
-    }
+    // this(size_t sizeToReserve = FOUR_GIGABYTES) {
+    //     arena.reserve(sizeToReserve);
+    // }
 
     ~this() {
         arena.destroy();
@@ -248,3 +448,8 @@ struct StringBuilder {
 }
 
 int ilength(string s) @nogc => cast(int)s.length;
+
+T max(T)(T a, T b) {
+    if (a > b) return a;
+    return b;
+}

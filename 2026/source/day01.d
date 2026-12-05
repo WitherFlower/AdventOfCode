@@ -27,11 +27,14 @@ void run01() @nogc {
     string sv = fileContents.getStringView();
 
     Array!IntegerCount counts;
+    scope(exit) counts.destroy();
 
     int currentInt = 0;
     foreach (char c; sv) {
         if (c < '0' || c > '9') {
-            size_t i = counts.indexOf((c) => c.value == currentInt);
+
+            long i = counts.range.indexOf((IntegerCount c) => c.value == currentInt);
+
             if (i == -1)
                 counts.append(IntegerCount(value: currentInt, count: 1));
             else
@@ -43,7 +46,7 @@ void run01() @nogc {
         currentInt += (c - '0');
     }
 
-    counts.sort((a, b) => a.count > b.count);
+    counts.range.sort((IntegerCount a, IntegerCount b) => a.count > b.count);
 
     int result = 1;
     foreach (i, c; counts.asSlice) {
