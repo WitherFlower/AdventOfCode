@@ -277,7 +277,7 @@ auto range(T)(Array!T array) @nogc {
         Range save() => this;
 
         ref T back() {
-            assert(index <= backIndex && backIndex > 0);
+            assert(index <= backIndex && backIndex >= 0);
             return array.asSlice[backIndex];
         }
 
@@ -444,6 +444,18 @@ struct StringBuilder {
 
     void destroy() {
         data.destroy();
+    }
+
+    void trimWhitespace() {
+        size_t trailingWhitespaceLength = 0;
+        foreach_reverse (c; data.range) {
+            if (c == ' ' || c == '\t' || c == '\n') {
+                trailingWhitespaceLength++;
+            } else {
+                data.count = data.count - trailingWhitespaceLength;
+                return;
+            }
+        }
     }
 }
 
