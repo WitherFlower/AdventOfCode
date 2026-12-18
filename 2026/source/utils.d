@@ -257,7 +257,7 @@ struct Array(T) {
 }
 
 auto range(T)(Array!T array) @nogc {
-    struct Range {
+    static struct Range {
 
     private:
         Array!T array;
@@ -457,6 +457,50 @@ struct StringBuilder {
             }
         }
     }
+}
+
+auto split(string s, char sep) @nogc {
+    static struct Range {
+    @nogc:
+    private:
+        size_t cursor;
+        size_t nextSep;
+
+    public:
+        string s;
+        char sep;
+
+        this(string s, char sep) {
+            this.s = s;
+            this.sep = sep;
+
+            this.cursor  = 0;
+            this.nextSep = 0;
+            findNextSep();
+        }
+
+        void findNextSep() {
+            foreach (i; cursor .. s.length) {
+                if (s[i] == sep) {
+                    nextSep = i;
+                    return;
+                }
+            }
+            nextSep = s.length - 1;
+        }
+
+        bool empty() => cursor >= s.length;
+
+        string front() {
+            return s[cursor .. nextSep + 1];
+        }
+
+        void popFront() {
+            cursor = nextSep + 1;
+            findNextSep();
+        }
+    }
+    return Range(s, sep);
 }
 
 int ilength(string s) @nogc => cast(int)s.length;
